@@ -56,7 +56,7 @@ def _extract_json(raw):
         raise
 
 
-def _post_json(endpoint, payload, timeout=70):
+def _post_json(endpoint, payload, timeout=45):
     response = requests.post(
         endpoint,
         headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY},
@@ -69,7 +69,7 @@ def _post_json(endpoint, payload, timeout=70):
     return response.json()
 
 
-def _call_service(parts, *, temperature=0.15, json_mode=True, grounded=False, timeout=70):
+def _call_service(parts, *, temperature=0.15, json_mode=True, grounded=False, timeout=45):
     if not is_smart_scan_configured():
         raise SmartScanUnavailableError("Gemini API key is not configured.")
 
@@ -90,7 +90,7 @@ def _call_service(parts, *, temperature=0.15, json_mode=True, grounded=False, ti
     last_error = None
 
     for endpoint_index, endpoint in enumerate(endpoints):
-        for attempt in range(2):
+        for attempt in range(1):
             try:
                 data = _post_json(endpoint, payload, timeout=timeout)
                 candidates = data.get("candidates") or []
@@ -112,7 +112,7 @@ def _call_service(parts, *, temperature=0.15, json_mode=True, grounded=False, ti
                 if "HTTP 400" in msg or "HTTP 404" in msg:
                     break
                 if "HTTP 429" in msg or "HTTP 500" in msg or "HTTP 502" in msg or "HTTP 503" in msg:
-                    time.sleep(1.2 + attempt)
+                    time.sleep(1)
                     continue
                 break
             except requests.RequestException as exc:
