@@ -11,6 +11,8 @@ import mimetypes
 import re
 import time
 import requests
+from collections import OrderedDict
+import threading
 
 from python_files.smart_scan_config import (
     GEMINI_ENDPOINT, GEMINI_FALLBACK_ENDPOINT, GEMINI_KEY,
@@ -457,28 +459,102 @@ def synthesize_speech(text, language="English"):
     raise SmartScanUnavailableError(str(last or "TTS request failed."))
 
 
+
+# Reuse successful translations to reduce repeated Gemini API requests.
+TRANSLATION_CACHE = OrderedDict()
+TRANSLATION_CACHE_LOCK = threading.Lock()
+TRANSLATION_CACHE_LIMIT = 4000
+
+
 def translate_batch(texts, target_language="Hindi"):
-    if not texts or target_language != "Hindi":
+    if not texts:
+        return []
+
+    if target_language == "English":
         return texts
-    prompt = """Translate each user-facing UI string into clear everyday Hindi.
-Return ONLY JSON with a translations array in the exact same order.
-Do not use Hinglish. Do not translate brand names, food names, product names, numbers, units, URLs or proper nouns.
-Strings:\n""" + json.dumps(texts, ensure_ascii=False)
-    result = _call_service([{"text": prompt}], temperature=0.05, json_mode=True)
-    values = result.get("translations") if isinstance(result, dict) else None
-    if not isinstance(values, list) or len(values) != len(texts):
-        raise SmartScanUnavailableError("Batch translation returned an invalid result.")
-    return [str(x) for x in values]
+
+    if target_language != "Hindi":
+        raise SmartScanUnavailableError("Unsupported translation language.")
+
+    clean_texts = [str(item or "") for item in texts]
+    results = [None] * len(clean_texts)
+
+    with TRANSLATION_CACHE_LOCK:
+        missing = []
+
+        for index, text in enumerate(clean_texts):
+            if not text.strip():
+                results[index] = text
+                continue
+
+            if text in TRANSLATION_CACHE:
+                results[index] = TRANSLATION_CACHE[text]
+                TRANSLATION_CACHE.move_to_end(text)
+            elif text not in missing:
+                missing.append(text)
+
+        if missing:
+            prompt = """You are a professional English-to-Hindi UI translator.
+
+Translate every user-facing sentence and phrase into natural, clear,
+complete everyday Hindi.
+
+Rules:
+1. Translate the complete meaning. Do not skip ordinary English text.
+2. Avoid unnecessary Hinglish.
+3. Preserve brand names, product names, URLs, code, numbers and units.
+4. Preserve placeholders such as {{name}}, {count} and %s.
+5. Return exactly one translation per input, in the same order.
+6. Return only valid JSON in this format:
+{"translations":["Hindi text 1","Hindi text 2"]}
+
+Input strings:
+""" + json.dumps(missing, ensure_ascii=False)
+
+            result = _call_service(
+                [{"text": prompt}],
+                temperature=0.05,
+                json_mode=True,
+                timeout=30
+            )
+
+            values = result.get("translations") if isinstance(result, dict) else None
+
+            if not isinstance(values, list) or len(values) != len(missing):
+                raise SmartScanUnavailableError(
+                    "Batch translation returned an invalid response."
+                )
+
+            translated_values = {}
+
+            for original, translated in zip(missing, values):
+                if not isinstance(translated, str) or not translated.strip():
+                    raise SmartScanUnavailableError(
+                        "Gemini returned an empty translation."
+                    )
+                translated_values[original] = translated.strip()
+
+            for original, translated in translated_values.items():
+                TRANSLATION_CACHE[original] = translated
+                TRANSLATION_CACHE.move_to_end(original)
+
+            while len(TRANSLATION_CACHE) > TRANSLATION_CACHE_LIMIT:
+                TRANSLATION_CACHE.popitem(last=False)
+
+        return [
+            results[index] if results[index] is not None
+            else TRANSLATION_CACHE[text]
+            for index, text in enumerate(clean_texts)
+        ]
 
 
-def translate_text(text, target_language):
+def translate_text(text, target_language="Hindi"):
+    text = str(text or "")
+
+    if not text.strip():
+        return ""
+
     if target_language == "English":
         return text
-    prompt = f"""
-Translate the following user-facing text into clear everyday Hindi only.
-Do not use Hinglish. Keep proper food names, product names, numbers and units accurate.
-Return JSON only: {{"translation":"..."}}
-Text: {text}
-"""
-    result = _call_service([{"text": prompt}], temperature=0.05, json_mode=True)
-    return str((result or {}).get("translation") or text)
+
+    return translate_batch([text], target_language)[0]

@@ -1,5 +1,6 @@
 import os
-import sqlite3
+import psycopg
+from database import get_db_connection
 import random
 import base64
 import secrets
@@ -47,10 +48,8 @@ ALLOWED_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp", "gif"}
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
 
 
-def get_db_connection():
-    conn = sqlite3.connect(DATABASE_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+
+
 
 
 def _column_names(conn, table):
@@ -312,7 +311,7 @@ def register():
             session.setdefault("language", "English")
             flash(localized_text("Account created successfully.", "खाता सफलतापूर्वक बना दिया गया है।"), "success")
             return redirect(url_for("personal_info"))
-        except sqlite3.IntegrityError:
+        except psycopg.IntegrityError:
             flash(localized_text("That username is already in use.", "यह उपयोगकर्ता नाम पहले से उपयोग में है।"), "error")
         finally:
             conn.close()
@@ -414,7 +413,7 @@ def update_profile():
         conn.commit()
         session["username"] = new_user
         flash(localized_text("Account details updated successfully.", "खाते की जानकारी सफलतापूर्वक अपडेट हो गई है।"), "success")
-    except sqlite3.IntegrityError:
+    except psycopg.IntegrityError:
         conn.rollback()
         flash(localized_text("That username is already in use.", "यह उपयोगकर्ता नाम पहले से उपयोग में है।"), "error")
     finally:
@@ -738,11 +737,11 @@ def diary():
     notes = conn.execute("SELECT * FROM diary_notes WHERE username=? ORDER BY id DESC", (user,)).fetchall()
     chart_rows = conn.execute("""
         SELECT substr(date_added,1,10) AS day,
-               ROUND(COALESCE(SUM(calories),0),1) AS calories
+               ROUND(COALESCE(SUM(calories),0)::numeric,1) AS calories
         FROM scan_history WHERE username=? GROUP BY day ORDER BY day DESC LIMIT 7
     """, (user,)).fetchall()
     water_rows = conn.execute("""
-        SELECT substr(date_added,1,10) AS day, ROUND(SUM(liters),2) AS water
+        SELECT substr(date_added,1,10) AS day, ROUND(SUM(liters)::numeric,2)AS water
         FROM water_logs WHERE username=? GROUP BY day ORDER BY day DESC LIMIT 7
     """, (user,)).fetchall()
     conn.close()

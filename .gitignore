@@ -20,3 +20,8 @@ dataset_files/dataset/
 # OS junk files
 .DS_Store
 Thumbs.db
+
+project_backup_before_ai_fixes/
+static/uploads/
+tempCodeRunnerFile.py
+*.before_observer_fix
